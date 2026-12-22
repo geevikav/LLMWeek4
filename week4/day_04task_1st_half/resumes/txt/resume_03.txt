@@ -1,0 +1,9 @@
+Rahul Verma
+Java Developer
+Email: rahul@example.com
+
+Skills: Java, Spring Boot, MySQL, REST API
+Experience: 5 years
+Education: B.Tech Information Technology
+
+Developed backend applications and APIs.

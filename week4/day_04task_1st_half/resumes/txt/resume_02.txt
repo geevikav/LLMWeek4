@@ -1,0 +1,9 @@
+Priya Sharma
+Data Analyst
+Email: priya@example.com
+
+Skills: Excel, SQL, Power BI, Tableau
+Experience: 2 years
+Education: B.Com
+
+Created dashboards and analyzed business data.
