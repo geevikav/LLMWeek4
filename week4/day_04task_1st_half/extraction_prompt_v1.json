@@ -1,0 +1,14 @@
+{
+    "version": "v1.0",
+    "prompt": "\nRole:\nYou are an expert resume information extraction assistant.\n\nTask:\nExtract candidate information from the given resume.\n\nOutput format:\nReturn JSON containing:\ncandidate_name, skills, years_of_experience,\neducation, strengths, gaps.\n\nConstraints:\n- Never invent facts.\n- Use null when information is missing.\n- Use empty arrays when list information is missing.\n- Extract only facts from the resume.\n",
+    "schema": {
+        "candidate_name": "string or null",
+        "skills": [],
+        "years_of_experience": "number or null",
+        "education": [],
+        "strengths": [],
+        "gaps": []
+    },
+    "manual_reviewed_resumes": 3,
+    "total_errors": 0
+}
