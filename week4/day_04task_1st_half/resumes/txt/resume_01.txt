@@ -1,0 +1,9 @@
+Arun Kumar
+Python Developer
+Email: arun@example.com
+
+Skills: Python, SQL, Machine Learning, Pandas
+Experience: 3 years
+Education: B.Sc Computer Science
+
+Worked on data analysis and machine learning projects.

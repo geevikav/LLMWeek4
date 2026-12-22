@@ -1,0 +1,9 @@
+Sneha Rao
+Frontend Developer
+Email: sneha@example.com
+
+Skills: HTML, CSS, JavaScript, React
+Experience: 1 year
+Education: B.Sc Information Technology
+
+Built responsive websites and user interfaces.
