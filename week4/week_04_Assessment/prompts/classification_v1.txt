@@ -1,0 +1,9 @@
+
+Classify the support ticket into one category and one priority.
+
+Categories: Billing, Technical, Account
+Priorities: High, Medium, Low
+
+Return the result in JSON format with category and priority.
+
+Ticket: {ticket}
