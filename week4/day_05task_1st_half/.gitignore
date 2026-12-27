@@ -1,0 +1,8 @@
+.env
+__pycache__/
+*.pyc
+blank_resume.pdf
+invalid_experience.pdf
+large_resume.pdf
+large_resume.txt
+sample_resume.txt
