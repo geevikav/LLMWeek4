@@ -7,6 +7,10 @@ from pydantic import ValidationError
 from pypdf import PdfReader
 from io import BytesIO
 import tiktoken
+import asyncio
+import logging
+import uuid
+import json
 
 load_dotenv()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
@@ -18,7 +22,12 @@ else:
 
 app = FastAPI()
 encoding = tiktoken.get_encoding("cl100k_base")
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
+MAX_RESUME_TOKENS = 4000
+LLM_TIMEOUT = 5
+MAX_RETRIES = 2
 
 class ResumeData(BaseModel):
     candidate_name: str
@@ -85,12 +94,74 @@ def match_resume(resume, job_details):
         "reasoning": f"Matched {len(matched_skills)} out of {len(required_skills)} required skills."
     }
 
+class RateLimitError(Exception):
+    pass
 
+
+async def mock_llm_call(resume_text, scenario):
+    if scenario == "timeout":
+        await asyncio.sleep(LLM_TIMEOUT + 2)
+
+    elif scenario == "rate_limit":
+        raise RateLimitError("Rate limit exceeded")
+
+    elif scenario == "invalid_json":
+        return "This is not valid JSON"
+
+    elif scenario == "server_error":
+        raise Exception("LLM service unavailable")
+
+    return json.dumps({
+        "status": "success",
+        "message": "Resume processed successfully"
+    })
+async def call_llm_with_retry(resume_text, scenario):
+    last_error = None
+
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            response = await asyncio.wait_for(
+                mock_llm_call(resume_text, scenario),
+                timeout=LLM_TIMEOUT
+            )
+
+            result = json.loads(response)
+            return result
+
+        except asyncio.TimeoutError:
+            last_error = "timeout"
+            logger.warning("LLM timeout. Attempt %s", attempt + 1)
+
+        except RateLimitError:
+            last_error = "rate_limit"
+            logger.warning("Rate limit. Attempt %s", attempt + 1)
+
+        except json.JSONDecodeError:
+            last_error = "invalid_json"
+            logger.warning("Invalid JSON. Attempt %s", attempt + 1)
+
+        except Exception:
+            last_error = "server_error"
+            logger.warning("LLM error. Attempt %s", attempt + 1)
+
+    if last_error in ["timeout", "rate_limit"]:
+        raise HTTPException(
+            status_code=503,
+            detail="LLM service temporarily unavailable. Please try again."
+        )
+
+    raise HTTPException(
+        status_code=502,
+        detail="Unable to process LLM response. Please try again."
+    )
 @app.post("/analyze")
 async def analyze_resume(
     resume: UploadFile = File(...),
-    job_description: str = Form(...)
+    job_description: str = Form(...),
+    scenario: str = Form("success")
 ):
+    request_id = str(uuid.uuid4())
+    logger.info("Request started: %s", request_id)
     if resume.content_type != "application/pdf":
         raise HTTPException(
             status_code=400,
@@ -186,10 +257,20 @@ async def analyze_resume(
 
     input_text = resume_text + job_description
     token_count = len(encoding.encode(input_text))
+    if len(encoding.encode(resume_text)) > MAX_RESUME_TOKENS:
+        logger.warning("Resume token limit exceeded: %s", request_id)
+        raise HTTPException(
+            status_code=413,
+            detail="Resume exceeds the allowed token limit"
+        )
+    llm_result = await call_llm_with_retry(resume_text, scenario)
     estimated_cost = (token_count / 1_000_000) * 0.15
-
+    logger.info("Request completed: %s", request_id)
+    
     return {
         "message": "Resume analyzed successfully",
+        "llm_result": llm_result,
+        "request_id": request_id,
         "resume_text": resume_text,
         "candidate_name": resume_data.candidate_name,
         "skills": resume_data.skills,
