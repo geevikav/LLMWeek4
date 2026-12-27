@@ -29,6 +29,9 @@ MAX_RESUME_TOKENS = 4000
 LLM_TIMEOUT = 5
 MAX_RETRIES = 2
 
+MAX_CONCURRENT = 2
+batch_semaphore = asyncio.Semaphore(MAX_CONCURRENT)
+
 class ResumeData(BaseModel):
     candidate_name: str
     skills: list[str] = Field(min_length=1)
@@ -285,4 +288,38 @@ async def analyze_resume(
             "total_tokens": token_count
         },
         "estimated_cost_usd": estimated_cost
+    }
+@app.post("/analyze-batch")
+async def analyze_batch(
+    resumes: list[UploadFile] = File(...),
+    job_description: str = Form(...),
+    scenario: str = Form("success")
+):
+    async def process_resume(resume):
+        async with batch_semaphore:
+            try:
+                result = await analyze_resume(
+                    resume, job_description, scenario
+                )
+                return {
+                    "filename": resume.filename,
+                    "status": "success",
+                    "result": result
+                }
+
+            except HTTPException as e:
+                return {
+                    "filename": resume.filename,
+                    "status": "failed",
+                    "status_code": e.status_code,
+                    "message": e.detail
+                }
+
+    results = await asyncio.gather(
+        *[process_resume(resume) for resume in resumes]
+    )
+
+    return {
+        "total_resumes": len(resumes),
+        "results": results
     }
