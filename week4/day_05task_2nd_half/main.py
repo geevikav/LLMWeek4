@@ -1,10 +1,126 @@
 
-from fastapi import FastAPI, Request
+import json
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 import asyncio
-
+import tiktoken
 app = FastAPI()
+config_path = Path(__file__).with_name("config.json")
+
+with open(config_path, "r") as file:
+    pricing = json.load(file)
+
+def init_db():
+    connection = sqlite3.connect("usage.db")
+
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT,
+            model TEXT,
+            prompt_tokens INTEGER,
+            completion_tokens INTEGER,
+            total_tokens INTEGER,
+            cost REAL
+        )
+    """)
+
+    connection.commit()
+    connection.close()
+
+def save_usage(model, prompt_tokens, completion_tokens, total_tokens, cost):
+    connection = sqlite3.connect("usage.db")
+
+    connection.execute("""
+        INSERT INTO usage
+        (timestamp, model, prompt_tokens, completion_tokens, total_tokens, cost)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (
+        datetime.now().isoformat(),
+        model,
+        prompt_tokens,
+        completion_tokens,
+        total_tokens,
+        cost
+    ))
+
+    connection.commit()
+    connection.close()
+
+def calculate_cost(model, prompt_tokens, completion_tokens):
+    input_price = pricing[model]["input_price"]
+    output_price = pricing[model]["output_price"]
+
+    cost = (
+        (prompt_tokens * input_price / 1_000_000) +
+        (completion_tokens * output_price / 1_000_000)
+    )
+
+    return cost
+
+def track_usage(response, model):
+    check_daily_budget()
+    usage = response["usage"]
+
+    prompt_tokens = usage["prompt_tokens"]
+    completion_tokens = usage["completion_tokens"]
+    total_tokens = usage["total_tokens"]
+
+    cost = calculate_cost(
+        model,
+        prompt_tokens,
+        completion_tokens
+    )
+
+    save_usage(
+        model,
+        prompt_tokens,
+        completion_tokens,
+        total_tokens,
+        cost
+    )
+
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+        "cost_usd": round(cost, 8)
+    }
+def compare_tokens(estimated_tokens, actual_tokens):
+    difference = actual_tokens - estimated_tokens
+
+    return {
+        "estimated_tokens": estimated_tokens,
+        "actual_tokens": actual_tokens,
+        "difference": difference
+    }
+
+def check_daily_budget():
+    connection = sqlite3.connect("usage.db")
+
+    today = datetime.now().date().isoformat()
+
+    result = connection.execute("""
+        SELECT COALESCE(SUM(cost), 0)
+        FROM usage
+        WHERE DATE(timestamp) = ?
+    """, (today,)).fetchone()
+
+    connection.close()
+
+    daily_cost = result[0]
+    daily_budget = pricing["daily_budget"]
+
+    if daily_cost >= daily_budget:
+        raise HTTPException(
+            status_code=429,
+            detail="Daily usage budget exceeded"
+        )
+init_db()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -16,6 +132,36 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+def count_tokens(messages, model):
+    encoding = tiktoken.encoding_for_model(model)
+
+    token_count = 0
+
+    for message in messages:
+        token_count += 4
+        token_count += len(encoding.encode(message["role"]))
+        token_count += len(encoding.encode(message["content"]))
+
+    token_count += 2
+
+    context_limits = {
+        "gpt-4o-mini": 128000,
+        "gpt-4o": 128000
+    }
+
+    limit = context_limits.get(model)
+
+    if limit is None:
+        raise ValueError("Unsupported model")
+
+    if token_count > limit:
+        raise HTTPException(
+            status_code=413,
+            detail="Request exceeds model context limit"
+        )
+
+    return token_count
 
 async def generate_response(request: Request):
     words = [
@@ -49,3 +195,55 @@ async def chat_stream(request: Request):
 @app.get("/health")
 async def health():
     return {"status": "healthy"}
+
+@app.post("/chat/test")
+async def test_chat():
+    check_daily_budget()
+
+    messages = [
+        {"role": "user", "content": "Explain Python briefly"}
+    ]
+
+    estimated_tokens = count_tokens(messages, "gpt-4o-mini")
+
+    mock_response = {
+        "usage": {
+            "prompt_tokens": estimated_tokens,
+            "completion_tokens": 20,
+            "total_tokens": estimated_tokens + 20
+        }
+    }
+
+    usage_result = track_usage(mock_response, "gpt-4o-mini")
+
+    comparison = compare_tokens(
+        estimated_tokens,
+        usage_result["prompt_tokens"]
+    )
+
+    return {
+        "message": "Mock chat completed successfully",
+        "usage": usage_result,
+        "comparison": comparison
+    }
+@app.get("/usage")
+async def get_usage():
+    connection = sqlite3.connect("usage.db")
+
+    today = datetime.now().date().isoformat()
+
+    result = connection.execute("""
+        SELECT
+            COALESCE(SUM(total_tokens), 0),
+            COALESCE(SUM(cost), 0)
+        FROM usage
+        WHERE DATE(timestamp) = ?
+    """, (today,)).fetchone()
+
+    connection.close()
+
+    return {
+        "date": today,
+        "total_tokens": result[0],
+        "total_cost_usd": round(result[1], 8)
+    }
