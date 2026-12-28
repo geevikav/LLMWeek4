@@ -253,12 +253,18 @@ async def chat(messages: list[dict]):
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens
     }
+    cost = calculate_cost(
+    OLLAMA_MODEL,
+    prompt_tokens,
+    completion_tokens
+    )
+
     save_usage(
     OLLAMA_MODEL,
     prompt_tokens,
     completion_tokens,
     prompt_tokens + completion_tokens,
-    0
+    cost
     )
     return {
         "message": answer,
@@ -267,7 +273,7 @@ async def chat(messages: list[dict]):
             estimated_tokens,
             prompt_tokens
         ),
-        "cost_usd": 0
+        "cost_usd": cost
     }
 @app.post("/chat/test")
 async def test_chat():
