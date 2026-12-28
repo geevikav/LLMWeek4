@@ -8,7 +8,44 @@ from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 import asyncio
 import tiktoken
+import httpx
 app = FastAPI()
+OLLAMA_URL = "http://localhost:11434/api/chat"
+OLLAMA_MODEL = "llama3.2:1b"
+async def call_ollama(messages):
+    payload = {
+        "model": OLLAMA_MODEL,
+        "messages": messages,
+        "stream": False
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                OLLAMA_URL,
+                json=payload
+            )
+
+            response.raise_for_status()
+            return response.json()
+
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=503,
+            detail="Local LLM request timed out"
+        )
+
+    except httpx.RequestError:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not connect to Ollama"
+        )
+
+    except httpx.HTTPStatusError:
+        raise HTTPException(
+            status_code=502,
+            detail="Local LLM returned an error"
+        )
 config_path = Path(__file__).with_name("config.json")
 
 with open(config_path, "r") as file:
@@ -195,7 +232,43 @@ async def chat_stream(request: Request):
 @app.get("/health")
 async def health():
     return {"status": "healthy"}
+@app.post("/chat")
+async def chat(messages: list[dict]):
+    check_daily_budget()
 
+    estimated_tokens = count_tokens(
+        messages,
+        "gpt-4o-mini"
+    )
+
+    response = await call_ollama(messages)
+
+    answer = response["message"]["content"]
+
+    prompt_tokens = response.get("prompt_eval_count", 0)
+    completion_tokens = response.get("eval_count", 0)
+
+    usage = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens
+    }
+    save_usage(
+    OLLAMA_MODEL,
+    prompt_tokens,
+    completion_tokens,
+    prompt_tokens + completion_tokens,
+    0
+    )
+    return {
+        "message": answer,
+        "usage": usage,
+        "comparison": compare_tokens(
+            estimated_tokens,
+            prompt_tokens
+        ),
+        "cost_usd": 0
+    }
 @app.post("/chat/test")
 async def test_chat():
     check_daily_budget()
