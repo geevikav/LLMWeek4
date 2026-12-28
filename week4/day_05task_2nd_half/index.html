@@ -1,0 +1,43 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>LLM Streaming Demo</title>
+</head>
+<body>
+    <h2>LLM Streaming Response</h2>
+
+    <button onclick="startStreaming()">Start Streaming</button>
+
+    <p id="output"></p>
+
+    <script>
+        async function startStreaming() {
+            const output = document.getElementById("output");
+            output.innerHTML = "";
+
+            const response = await fetch("http://127.0.0.1:8000/chat/stream", {
+                method: "POST"
+            });
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+
+            while (true) {
+                const { value, done } = await reader.read();
+
+                if (done) break;
+
+                const chunk = decoder.decode(value, { stream: true });
+
+                if (chunk.includes("[DONE]")) {
+                    break;
+                }
+
+                const text = chunk.replace("data: ", "").trim();
+                output.innerHTML += text + " ";
+            }
+        }
+    </script>
+</body>
+</html>
