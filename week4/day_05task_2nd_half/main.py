@@ -1,4 +1,8 @@
 
+import re
+from io import BytesIO
+from fastapi import UploadFile, File, Form
+from pypdf import PdfReader
 import json
 import sqlite3
 from datetime import datetime
@@ -9,15 +13,21 @@ from fastapi.middleware.cors import CORSMiddleware
 import asyncio
 import tiktoken
 import httpx
+import os
+from dotenv import load_dotenv
 app = FastAPI()
-OLLAMA_URL = "http://localhost:11434/api/chat"
-OLLAMA_MODEL = "llama3.2:1b"
-async def call_ollama(messages):
+load_dotenv()
+
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/chat")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:1b")
+async def call_ollama(messages, json_mode=False):
     payload = {
         "model": OLLAMA_MODEL,
         "messages": messages,
         "stream": False
     }
+    if json_mode:
+        payload["format"] = "json"
 
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
@@ -325,4 +335,67 @@ async def get_usage():
         "date": today,
         "total_tokens": result[0],
         "total_cost_usd": round(result[1], 8)
+    }
+@app.post("/analyze")
+async def analyze_resume(
+    file: UploadFile = File(...),
+    job_description: str = Form(...)
+):
+    if file.content_type != "application/pdf":
+        raise HTTPException(status_code=400, detail="Only PDF files are allowed")
+
+    content = await file.read()
+
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File size exceeds 5 MB")
+
+    try:
+        reader = PdfReader(BytesIO(content))
+        resume_text = "\n".join(
+            page.extract_text() or "" for page in reader.pages
+        )
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid PDF file")
+
+    if not resume_text.strip():
+        raise HTTPException(status_code=400, detail="No readable text found in PDF")
+
+    prompt = [
+        {
+            "role": "system",
+            "content": (
+                "Extract resume information as valid JSON with keys: "
+                "candidate_name, skills, years_of_experience. "
+                "Do not invent information. Use null if missing."
+            )
+        },
+        {
+            "role": "user",
+            "content": f"Resume:\n{resume_text}\n\nJob description:\n{job_description}"
+        }
+    ]
+
+    response = await call_ollama(prompt, json_mode=True)
+    answer = response["message"]["content"]
+
+    try:
+        structured_data = json.loads(answer)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=502, detail="LLM returned invalid JSON")
+
+    resume_skills = [
+        skill.lower() for skill in structured_data.get("skills", [])
+    ]
+    job_words = set(re.findall(r"[a-zA-Z]+", job_description.lower()))
+    matched_skills = [skill for skill in resume_skills if skill in job_words]
+
+    score = round(
+        len(matched_skills) / max(len(resume_skills), 1) * 100
+    )
+
+    return {
+        "structured_output": structured_data,
+        "match_score": score,
+        "matched_skills": matched_skills,
+        "reasoning": f"{len(matched_skills)} out of {len(resume_skills)} extracted skills matched the job description."
     }
