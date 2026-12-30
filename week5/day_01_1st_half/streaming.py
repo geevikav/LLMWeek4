@@ -1,6 +1,8 @@
 
 import os
 import time
+import threading
+import itertools
 from dotenv import load_dotenv
 from openai import OpenAI
 
@@ -16,22 +18,53 @@ client = OpenAI(
     base_url="https://openrouter.ai/api/v1"
 )
 
-MODEL = "openrouter/free"
+MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 MAX_TOKENS = 200
+
+
+def show_spinner(stop_event):
+    for symbol in itertools.cycle("|/-\\"):
+        if stop_event.is_set():
+            break
+        print("\rWaiting " + symbol, end="", flush=True)
+        time.sleep(0.1)
+
+    print("\r", end="", flush=True)
+
+
+def typing_effect(text, delay=0.03):
+    for char in text:
+        print(char, end="", flush=True)
+        time.sleep(delay)
+    print()
+
 
 def ask_non_streaming(prompt):
     start_time = time.time()
-
-    response = client.chat.completions.create(
-        model=MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        max_tokens=MAX_TOKENS
+    stop_event = threading.Event()
+    spinner_thread = threading.Thread(
+        target=show_spinner, args=(stop_event,)
     )
+    spinner_thread.start()
 
-    total_time = time.time() - start_time
+    try:
+        response = client.chat.completions.create(
+            model=MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=MAX_TOKENS,
+            temperature=0
+        )
+    finally:
+        stop_event.set()
+        spinner_thread.join()
+
     answer = response.choices[0].message.content
+    total_time = time.time() - start_time
+    first_output_time = total_time
+
     print("Model:", response.model)
-    return answer, total_time
+
+    return answer, first_output_time, total_time
 
 
 def ask_streaming(prompt):
@@ -40,14 +73,14 @@ def ask_streaming(prompt):
     chunks = []
 
     try:
-        
         stream = client.chat.completions.create(
             model=MODEL,
             messages=[{"role": "user", "content": prompt}],
             max_tokens=MAX_TOKENS,
+            temperature=0,
             stream=True
         )
-        
+
         print("Streaming response: ", end="", flush=True)
 
         for chunk in stream:
@@ -69,17 +102,28 @@ def ask_streaming(prompt):
     return final_text, first_token_time, total_time
 
 
-question = "Explain Python in simple words."
+question = "What is 2 + 2? Reply with only the answer."
 
 print("Non-streaming:")
-normal_answer, normal_time = ask_non_streaming(question)
-print(normal_answer)
+normal_answer, normal_first, normal_time = ask_non_streaming(question)
+
+print("Answer: ", end="")
+typing_effect(normal_answer)
+
+print("First output time:", round(normal_first, 2), "seconds")
 print("Total time:", round(normal_time, 2), "seconds")
 
 print("\nStreaming:")
 stream_answer, first_token, stream_time = ask_streaming(question)
 
-print("\nFirst token time:", round(first_token, 2) if first_token is not None else "Not received")
+print("\nFirst token time:",
+      round(first_token, 2) if first_token is not None else "Not received")
 print("Total streaming time:", round(stream_time, 2), "seconds")
 
 print("\nAnswers match:", normal_answer == stream_answer)
+
+print("\nWhy streaming improves UX:")
+print("1. Users see responses immediately.")
+print("2. It reduces perceived waiting time.")
+print("3. Users can read while the response is generated.")
+print("4. It makes the application feel faster and more interactive.")
