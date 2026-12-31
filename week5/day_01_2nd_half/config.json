@@ -1,0 +1,19 @@
+
+{
+    "daily_budget": 1.00,
+    "gpt-4o-mini": {
+        "input_price": 0.15,
+        "output_price": 0.60,
+        "context_limit": 128000
+    },
+    "gpt-4o": {
+        "input_price": 2.50,
+        "output_price": 10.00,
+        "context_limit": 128000
+    },
+    "llama3.2:1b": {
+        "input_price": 0,
+        "output_price": 0,
+        "context_limit": 131072
+    }
+}
